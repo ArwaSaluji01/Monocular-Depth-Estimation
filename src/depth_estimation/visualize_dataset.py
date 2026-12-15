@@ -6,69 +6,42 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.colors import LinearSegmentedColormap
 
 from src.depth_estimation.nyu_dataset import NYUDepthDataset
 
 
-PINK = "#D88193"
-RED = "#AE1E25"
-GREY = "#D9DDDF"
-DEPTH_CMAP = LinearSegmentedColormap.from_list(
-    "portfolio_depth",
-    [GREY, PINK, RED],
-)
-
-
 def create_figure(image, depth, valid, index):
-    depth_display = np.ma.masked_where(~valid, depth)
+    display_depth = np.ma.masked_where(~valid, depth)
 
-    fig, axes = plt.subplots(
-        1, 2,
-        figsize=(12, 5),
-        gridspec_kw={"width_ratios": [1, 1]},
-    )
-
-    fig.patch.set_facecolor("#F7F4F4")
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
 
     axes[0].imshow(image)
-    axes[0].set_title("RGB INPUT", color=RED, fontweight="bold", pad=12)
+    axes[0].set_title("RGB Input")
     axes[0].axis("off")
 
     depth_plot = axes[1].imshow(
-        depth_display,
-        cmap=DEPTH_CMAP,
-        vmin=0.1,
-        vmax=10.0,
+        display_depth,
+        cmap="inferno",
+        vmin=0,
+        vmax=10,
     )
-    axes[1].set_title(
-        "GROUND-TRUTH DEPTH",
-        color=RED,
-        fontweight="bold",
-        pad=12,
-    )
+    axes[1].set_title("Ground-Truth Depth")
     axes[1].axis("off")
 
-    colorbar = fig.colorbar(
+    fig.colorbar(
         depth_plot,
         ax=axes[1],
         fraction=0.046,
         pad=0.03,
+        label="Depth (meters)",
     )
-    colorbar.set_label("Depth (meters)", color=RED)
-    colorbar.ax.yaxis.set_tick_params(color=RED)
-    plt.setp(colorbar.ax.get_yticklabels(), color=RED)
 
-    coverage = valid.mean() * 100
     fig.suptitle(
-        f"NYU Depth V2  |  Sample {index:04d}  |  "
-        f"Valid pixels: {coverage:.1f}%",
-        fontsize=14,
-        fontweight="bold",
-        color=RED,
+        f"NYU Depth V2 — Sample {index:04d} "
+        f"| Valid pixels: {valid.mean() * 100:.1f}%"
     )
 
-    fig.tight_layout(rect=[0, 0, 1, 0.92])
+    fig.tight_layout()
     return fig
 
 
@@ -89,7 +62,7 @@ def main():
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    saved_figures = []
+    saved = []
 
     with NYUDepthDataset() as dataset:
         for index in args.indices:
@@ -106,60 +79,41 @@ def main():
             fig = create_figure(image, depth, valid, index)
 
             path = output_dir / f"nyu_sample_{index:04d}.png"
-            fig.savefig(
-                path,
-                dpi=180,
-                bbox_inches="tight",
-                facecolor=fig.get_facecolor(),
-            )
+            fig.savefig(path, dpi=180, bbox_inches="tight")
             plt.close(fig)
 
             print(f"Saved: {path}")
-            saved_figures.append((index, image, depth, valid))
+            saved.append((index, image, depth, valid))
 
-    if saved_figures:
-        rows = len(saved_figures)
+    if saved:
         fig, axes = plt.subplots(
-            rows, 2,
-            figsize=(12, 4.5 * rows),
+            len(saved), 2,
+            figsize=(12, 4.5 * len(saved)),
             squeeze=False,
         )
-        fig.patch.set_facecolor("#F7F4F4")
 
-        for row, (index, image, depth, valid) in enumerate(saved_figures):
+        for row, (index, image, depth, valid) in enumerate(saved):
             axes[row, 0].imshow(image)
-            axes[row, 0].set_title(
-                f"RGB INPUT — {index:04d}",
-                color=RED,
-                fontweight="bold",
-            )
+            axes[row, 0].set_title(f"RGB Input — {index:04d}")
             axes[row, 0].axis("off")
 
             display = np.ma.masked_where(~valid, depth)
             axes[row, 1].imshow(
                 display,
-                cmap=DEPTH_CMAP,
-                vmin=0.1,
-                vmax=10.0,
+                cmap="inferno",
+                vmin=0,
+                vmax=10,
             )
-            axes[row, 1].set_title(
-                "GROUND-TRUTH DEPTH",
-                color=RED,
-                fontweight="bold",
-            )
+            axes[row, 1].set_title("Ground-Truth Depth")
             axes[row, 1].axis("off")
 
         fig.tight_layout()
-        montage_path = output_dir / "nyu_dataset_montage.png"
-        fig.savefig(
-            montage_path,
-            dpi=180,
-            bbox_inches="tight",
-            facecolor=fig.get_facecolor(),
-        )
+
+        montage = output_dir / "nyu_dataset_montage.png"
+        fig.savefig(montage, dpi=180, bbox_inches="tight")
         plt.close(fig)
 
-        print(f"Saved montage: {montage_path}")
+        print(f"Saved montage: {montage}")
 
 
 if __name__ == "__main__":

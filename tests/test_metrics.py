@@ -71,3 +71,27 @@ def test_unknown_prediction_type_raises():
             np.ones((2, 2)),
             prediction_type="unknown",
         )
+
+
+def test_non_positive_predictions_are_ignored():
+    gt = np.array([[1.0, 2.0, 3.0, 4.0]])
+    pred = np.array([[1.0, 0.0, -2.0, 4.0]])
+
+    result = evaluate_depth(pred, gt)
+
+    assert result["valid_pixels"] == 2
+    assert result["rmse"] == pytest.approx(0.0)
+
+
+def test_inverse_depth_ignores_non_positive_predictions():
+    gt = np.array([[1.0, 2.0, 4.0]])
+    pred = np.array([[1.0, 0.0, 0.25]])
+
+    result = evaluate_depth(
+        pred,
+        gt,
+        prediction_type="inverse_depth",
+    )
+
+    assert result["valid_pixels"] == 2
+    assert result["rmse"] == pytest.approx(0.0, abs=1e-6)

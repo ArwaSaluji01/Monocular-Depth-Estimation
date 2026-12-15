@@ -13,13 +13,14 @@ def evaluate_depth(
     Evaluate predicted depth against ground-truth depth.
 
     prediction_type:
-        "depth"        - larger values mean farther away
+        "depth"         - larger values mean farther away
         "inverse_depth" - larger values mean closer
+
+    Non-finite and non-positive predictions are excluded.
     """
     pred = np.asarray(prediction, dtype=np.float64)
     gt = np.asarray(ground_truth, dtype=np.float64)
 
-    # Remove only an optional leading/trailing channel dimension.
     if pred.ndim == 3 and pred.shape[0] == 1:
         pred = pred[0]
     elif pred.ndim == 3 and pred.shape[-1] == 1:
@@ -38,15 +39,18 @@ def evaluate_depth(
     if pred.ndim != 2:
         raise ValueError("Expected 2D depth maps.")
 
-    valid = np.isfinite(pred) & np.isfinite(gt) & (gt > 0)
-
-    if prediction_type == "inverse_depth":
-        valid &= pred > 0
-        pred = 1.0 / np.maximum(pred, eps)
-    elif prediction_type != "depth":
+    if prediction_type not in ("depth", "inverse_depth"):
         raise ValueError(
             "prediction_type must be 'depth' or 'inverse_depth'."
         )
+
+    # Exclude invalid predictions and invalid ground-truth pixels.
+    valid = (
+        np.isfinite(pred)
+        & np.isfinite(gt)
+        & (pred > 0)
+        & (gt > 0)
+    )
 
     if max_depth is not None:
         valid &= gt <= max_depth
@@ -57,10 +61,8 @@ def evaluate_depth(
     if pred_valid.size == 0:
         raise ValueError("No valid pixels available for evaluation.")
 
-    if not np.isfinite(pred_valid).all() or (pred_valid <= 0).any():
-        raise ValueError(
-            "Predicted depth must be finite and positive at valid pixels."
-        )
+    if prediction_type == "inverse_depth":
+        pred_valid = 1.0 / np.maximum(pred_valid, eps)
 
     if median_align:
         pred_median = np.median(pred_valid)
@@ -72,6 +74,7 @@ def evaluate_depth(
         pred_valid = pred_valid * (gt_median / pred_median)
 
     diff = pred_valid - gt_valid
+
     ratio = np.maximum(
         pred_valid / gt_valid,
         gt_valid / pred_valid,

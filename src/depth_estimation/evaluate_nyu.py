@@ -5,41 +5,45 @@ from pathlib import Path
 
 import numpy as np
 from scipy.stats import spearmanr
+from PIL import Image
 
-from src.depth_estimation.metrics import evaluate_depth
+from src.depth_estimation.metrics import (
+    evaluate_depth,
+    relative_to_metric_depth,
+)
 from src.depth_estimation.model import MonocularDepthEstimator
 from src.depth_estimation.nyu_dataset import NYUDepthDataset
 
 
-def evaluate_orientation(prediction, ground_truth, valid_mask, prediction_type):
-    """Evaluate one interpretation of the model's relative-depth output."""
+def evaluate_sample(prediction, ground_truth, valid_mask):
     valid = (
         valid_mask
         & np.isfinite(prediction)
         & np.isfinite(ground_truth)
-        & (ground_truth > 0)
+        & (ground_truth >= 0.1)
         & (ground_truth <= 10.0)
         & (prediction > 0)
     )
 
-    pred = prediction[valid]
-    gt = ground_truth[valid]
+    if valid.sum() < 100:
+        raise ValueError("Insufficient valid pixels.")
 
-    if pred.size < 100:
-        raise ValueError("Insufficient valid pixels for evaluation.")
+    correlation = spearmanr(
+        1.0 / prediction[valid],
+        ground_truth[valid],
+    ).statistic
 
-    if prediction_type == "inverse_depth":
-        interpreted_depth = 1.0 / np.maximum(pred, 1e-6)
-    else:
-        interpreted_depth = pred
-
-    correlation = spearmanr(interpreted_depth, gt).statistic
+    bounded_depth = relative_to_metric_depth(
+        prediction,
+        min_depth=0.1,
+        max_depth=10.0,
+    )
 
     metrics = evaluate_depth(
-        prediction=prediction,
+        prediction=bounded_depth,
         ground_truth=ground_truth,
         max_depth=10.0,
-        prediction_type=prediction_type,
+        prediction_type="depth",
         median_align=True,
     )
 
@@ -49,7 +53,7 @@ def evaluate_orientation(prediction, ground_truth, valid_mask, prediction_type):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Diagnostic relative-depth evaluation on NYU samples."
+        description="Scale-aligned NYU depth diagnostic evaluation."
     )
     parser.add_argument(
         "--indices",
@@ -63,36 +67,27 @@ def main():
     )
     args = parser.parse_args()
 
+    estimator = MonocularDepthEstimator()
     results = {
         "model": "Depth Anything V2 Small",
         "dataset": "NYU Depth V2",
-        "evaluation": "median-aligned diagnostic evaluation",
-        "max_depth_meters": 10.0,
-        "samples": {},
+        "protocol": "inverse-relative-depth conversion, clipping, median alignment",
+        "prediction_depth_range_meters": [0.1, 10.0],
+        "sample_results": {},
     }
 
-    estimator = MonocularDepthEstimator()
-
-    start_total = time.perf_counter()
+    start = time.perf_counter()
 
     with NYUDepthDataset() as dataset:
         for index in args.indices:
             if index < 0 or index >= len(dataset):
-                raise IndexError(
-                    f"Index {index} is outside dataset range "
-                    f"0 to {len(dataset) - 1}."
-                )
+                raise IndexError(f"Invalid dataset index: {index}")
 
             sample = dataset[index]
 
             image_array = (
-                sample["image"]
-                .permute(1, 2, 0)
-                .numpy()
+                sample["image"].permute(1, 2, 0).numpy()
             )
-
-            from PIL import Image
-
             image = Image.fromarray(
                 (image_array * 255).round().astype(np.uint8)
             )
@@ -102,50 +97,43 @@ def main():
 
             prediction = estimator.predict(image)
 
-            sample_result = {}
+            metrics = evaluate_sample(
+                prediction,
+                ground_truth,
+                valid_mask,
+            )
 
-            for interpretation in ("depth", "inverse_depth"):
-                sample_result[interpretation] = evaluate_orientation(
-                    prediction,
-                    ground_truth,
-                    valid_mask,
-                    interpretation,
-                )
+            results["sample_results"][str(index)] = metrics
 
-            results["samples"][str(index)] = sample_result
+            print(
+                f"\nSample {index} | "
+                f"Abs Rel: {metrics['abs_rel']:.4f} | "
+                f"RMSE: {metrics['rmse']:.4f} | "
+                f"δ1: {metrics['delta1']:.4f} | "
+                f"Spearman: {metrics['spearman_correlation']:.4f}"
+            )
 
-            print(f"\nSample {index}")
-            for interpretation, metrics in sample_result.items():
-                print(
-                    f"  {interpretation:13s} | "
-                    f"Abs Rel: {metrics['abs_rel']:.4f} | "
-                    f"RMSE: {metrics['rmse']:.4f} | "
-                    f"δ1: {metrics['delta1']:.4f} | "
-                    f"Spearman: {metrics['spearman_correlation']:.4f}"
-                )
-
-    # Average per-sample scores. Each image receives equal weight.
-    for interpretation in ("depth", "inverse_depth"):
-        metric_names = (
-            "abs_rel",
-            "rmse",
-            "rmse_log",
-            "delta1",
-            "spearman_correlation",
-        )
-
-        results.setdefault("mean_metrics", {})[interpretation] = {
-            metric: float(np.mean([
-                sample[interpretation][metric]
-                for sample in results["samples"].values()
-            ]))
-            for metric in metric_names
-        }
-
-    results["inference_seconds"] = round(
-        time.perf_counter() - start_total, 2
+    metric_names = (
+        "abs_rel",
+        "sq_rel",
+        "rmse",
+        "rmse_log",
+        "delta1",
+        "delta2",
+        "delta3",
+        "spearman_correlation",
     )
-    results["sample_count"] = len(results["samples"])
+
+    results["mean_metrics"] = {
+        name: float(np.mean([
+            sample[name]
+            for sample in results["sample_results"].values()
+        ]))
+        for name in metric_names
+    }
+
+    results["sample_count"] = len(results["sample_results"])
+    results["elapsed_seconds"] = round(time.perf_counter() - start, 2)
 
     report_path = Path(args.report)
     report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -154,15 +142,12 @@ def main():
         encoding="utf-8",
     )
 
-    print("\nMean metrics across samples:")
-    for interpretation, metrics in results["mean_metrics"].items():
-        print(f"\n{interpretation.upper()}")
-        for name, value in metrics.items():
-            print(f"  {name}: {value:.4f}")
+    print("\nMean metrics:")
+    for name, value in results["mean_metrics"].items():
+        print(f"  {name}: {value:.4f}")
 
-    print(f"\nTotal inference and evaluation time: "
-          f"{results['inference_seconds']} seconds")
-    print(f"Report saved to: {report_path}")
+    print(f"\nEvaluation time: {results['elapsed_seconds']} seconds")
+    print(f"Report saved: {report_path}")
 
 
 if __name__ == "__main__":

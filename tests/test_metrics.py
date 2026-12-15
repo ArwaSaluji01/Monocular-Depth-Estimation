@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from src.depth_estimation.metrics import evaluate_depth
+from src.depth_estimation.metrics import relative_to_metric_depth
 
 
 def test_perfect_prediction():
@@ -95,3 +96,25 @@ def test_inverse_depth_ignores_non_positive_predictions():
 
     assert result["valid_pixels"] == 2
     assert result["rmse"] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_relative_to_metric_depth_conversion():
+    relative = np.array([[1.0, 0.5, 0.25]])
+
+    result = relative_to_metric_depth(relative)
+
+    np.testing.assert_allclose(
+        result,
+        np.array([[1.0, 2.0, 4.0]]),
+    )
+
+
+def test_relative_to_metric_depth_clipping():
+    relative = np.array([[0.001, 100.0]])
+
+    result = relative_to_metric_depth(relative)
+
+    np.testing.assert_allclose(
+        result,
+        np.array([[10.0, 0.1]]),
+    )

@@ -96,3 +96,32 @@ def evaluate_depth(
         "delta3": float(np.mean(ratio < 1.25**3)),
         "valid_pixels": int(pred_valid.size),
     }
+
+
+def relative_to_metric_depth(relative_prediction, min_depth=0.1, max_depth=10.0):
+    """
+    Convert positive inverse-relative-depth values into bounded depth.
+
+    The result is still not inherently metric depth. It is bounded
+    for subsequent scale-aligned diagnostic evaluation.
+    """
+    pred = np.asarray(relative_prediction, dtype=np.float64)
+
+    if min_depth <= 0 or max_depth <= min_depth:
+        raise ValueError("Invalid depth range.")
+
+    valid = np.isfinite(pred) & (pred > 0)
+
+    if not valid.any():
+        raise ValueError("No valid positive relative-depth values.")
+
+    depth = np.full(pred.shape, np.nan, dtype=np.float64)
+    depth[valid] = 1.0 / pred[valid]
+
+    depth[valid] = np.clip(
+        depth[valid],
+        min_depth,
+        max_depth,
+    )
+
+    return depth
